@@ -1,0 +1,15 @@
+[project]
+name = "gemma3"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.9"
+dependencies = [
+    "datasets>=4.0.0",
+    "evaluate>=0.4.5",
+    "peft>=0.17.0",
+    "sacrebleu>=2.5.1",
+    "scikit-learn>=1.6.1",
+    "torch>=2.8.0",
+    "transformers>=4.55.2",
+]
