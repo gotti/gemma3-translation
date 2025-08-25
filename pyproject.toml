@@ -3,13 +3,24 @@ name = "gemma3"
 version = "0.1.0"
 description = "Add your description here"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = [
+    "accelerate>=1.10.0",
+    "bitsandbytes>=0.47.0",
+    "cut-cross-entropy>=25.1.1",
     "datasets>=4.0.0",
     "evaluate>=0.4.5",
+    "hf-transfer>=0.1.9",
+    "huggingface>=0.0.1",
     "peft>=0.17.0",
+    "protobuf>=3.20.3",
     "sacrebleu>=2.5.1",
     "scikit-learn>=1.6.1",
+    "sentencepiece>=0.2.1",
     "torch>=2.8.0",
     "transformers>=4.55.2",
+    "triton>=3.4.0",
+    "trl==0.19.1",
+    "unsloth>=2024.11.10",
+    "unsloth-zoo>=2024.11.5",
 ]

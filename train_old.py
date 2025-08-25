@@ -1,3 +1,4 @@
+
 import logging
 import time
 import torch
@@ -5,22 +6,12 @@ import torch.nn as nn
 import torch.optim as optim
 from torch.utils.data import DataLoader
 import os
-os.environ["TOKENIZERS_PARALLELISM"] = "false"
 import argparse
 import random
 import numpy as np
 from transformers import AutoModelForCausalLM, AutoTokenizer, TrainingArguments, Trainer
 from peft import get_peft_model, LoraConfig, TaskType
 from datasets import load_dataset
-
-special_tokens = {
-    "additional_special_tokens": [
-        "<gemma-trans from-lang=en>",
-        "<gemma-trans from-lang=ja>",
-        "<gemma-trans to-lang=en>",
-        "<gemma-trans to-lang=ja>"
-    ]
-}
 
 def set_random_seeds(random_seed):
     torch.manual_seed(random_seed)
@@ -32,34 +23,18 @@ def set_random_seeds(random_seed):
 import numpy as np
 import evaluate
 
-metric = evaluate.load("sacrebleu")
+bleu = evaluate.load("bleu")
 
-prefix = "<gemma-trans from-lang=en> "
-source_lang = "en_sentence"
-target_lang = "ja_sentence"
-
-
-
-def compute_metrics(eval_pred):
-    logits, labels = eval_pred
-    predictions = np.argmax(logits, axis=-1)
-    return metric.compute(predictions=predictions, references=labels)
-
-def postprocess_text(preds, labels):
-    preds = [pred.strip() for pred in preds]
-    labels = [label.strip() for label in labels]
-    return preds, labels
-
+# compute_metrics は tokenizer が準備された後で定義する必要がある
 
 def main():
     # デバイスの指定
     device = torch.device('cuda', 0)
 
-    model_name = "google/gemma-3-270m"
+    model_name = "unsloth/gemma-3-270m"
     model = AutoModelForCausalLM.from_pretrained(
-        model_name,
-        trust_remote_code=True,
-        attn_implementation="eager"  # Gemma3 推奨設定
+        model_name, trust_remote_code=True,
+        attn_implementation="eager"
     )
     #peft_config = LoraConfig(task_type=TaskType.CAUSAL_LM, inference_mode=False, r=8, lora_alpha=32, lora_dropout=0.1)
     #model = get_peft_model(model, peft_config)
@@ -68,78 +43,68 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(
         model_name, trust_remote_code=True
     )
-
-    tokenizer.add_special_tokens(special_tokens)
-
-    #tokenizer = gm.text.Gemma3Tokenizer(
-    #    custom_tokens={
-    #        0: "<gemma-trans from-lang=en>",
-    #        1: "<gemma-trans to-lang=ja>",
-    #    },
-    #)
-    # pad_token が未定義の場合は eos_token を使う
-    if tokenizer.pad_token is None:
-        tokenizer.pad_token = tokenizer.eos_token
-    model.config.pad_token_id = tokenizer.pad_token_id
+    # トークナイザーの語彙サイズがモデルの埋め込み行列より大きい場合に備えてリサイズ
     model.resize_token_embeddings(len(tokenizer))
 
-    max_seq_length = 512  # 追加: シーケンス長を 256 に固定
-
-    def preprocess_function(examples):
-        model_inputs = {"input_ids": [], "labels": []}
-
-        for src, tgt in zip(examples[source_lang], examples[target_lang]):
-            prompt_ids = tokenizer(
-                f"<gemma-trans from-lang=en> {src}\n<gemma-trans to-lang=ja> ",
-                add_special_tokens=False
-            ).input_ids
-            target_ids = tokenizer(
-                tgt, add_special_tokens=False
-            ).input_ids + [tokenizer.eos_token_id]
-
-            input_ids = prompt_ids + target_ids
-            labels    = [-100]*len(prompt_ids) + target_ids
-
-            # 長すぎる場合は切り詰め
-            if len(input_ids) > max_seq_length:
-                input_ids = input_ids[:max_seq_length]
-                labels    = labels[:max_seq_length]
-
-            # パディング
-            padding_len = max_seq_length - len(input_ids)
-            input_ids += [tokenizer.pad_token_id] * padding_len
-            labels    += [-100] * padding_len
-
-            model_inputs["input_ids"].append(input_ids)
-            model_inputs["labels"].append(labels)
-
-        return model_inputs
-   
-    # ryo0634/bsd_ja_en have en_sentence and ja_sentence columns
-    # and train, validation, test splits
+    # ryo0634/bsd_ja_en には en_sentence と ja_sentence 列がある
     dataset = load_dataset("ryo0634/bsd_ja_en")
 
-    # データセットのトークナイズと分割
-    tokenized_datasets = dataset.map(preprocess_function, batched=True)
+    # gemma は PAD トークンが未設定の場合があるため、EOS を PAD として使う
+    if tokenizer.pad_token_id is None:
+        tokenizer.pad_token_id = tokenizer.eos_token_id
+        # PAD トークン追加で語彙が増える可能性があるため再リサイズ
+        model.resize_token_embeddings(len(tokenizer))
+
+    def preprocess_function(examples):
+        inputs = [f"英語: {en}\n日本語:" for en in examples["en_sentence"]]
+        targets = examples["ja_sentence"]
+
+        full_texts = [inp + " " + tgt for inp, tgt in zip(inputs, targets)]
+        tokenized = tokenizer(full_texts, truncation=True, max_length=256, padding="max_length")
+
+        labels = tokenized["input_ids"].copy()
+        for i, inp in enumerate(inputs):
+            inp_ids = tokenizer(inp, truncation=True, max_length=256)["input_ids"]
+            # 入力部分は損失計算しないよう -100 に置換
+            labels[i][:len(inp_ids)] = [-100] * len(inp_ids)
+        tokenized["labels"] = labels
+        return tokenized
+
+    tokenized_datasets = dataset.map(preprocess_function, batched=True, remove_columns=dataset["train"].column_names)
+
+    def compute_metrics(eval_pred):
+        """Compute BLEU score based on generated translations vs. reference Japanese sentences."""
+        predictions, labels = eval_pred
+        labels = np.where(labels != -100, labels, tokenizer.pad_token_id)
+
+        decoded_preds = tokenizer.batch_decode(predictions, skip_special_tokens=True)
+        decoded_labels = tokenizer.batch_decode(labels, skip_special_tokens=True)
+
+        decoded_preds = [pred.strip() for pred in decoded_preds]
+        decoded_labels = [[label.strip()] for label in decoded_labels]
+
+        result = bleu.compute(predictions=decoded_preds, references=decoded_labels)
+        return {"bleu": result["score"]}
+
     train_dataset = tokenized_datasets["train"]
     eval_dataset = tokenized_datasets["validation"]
-    test_dataset = tokenized_datasets["test"]
-    from transformers import default_data_collator
-    data_collator = default_data_collator
+
+    from transformers import DataCollatorWithPadding
+    data_collator = DataCollatorWithPadding(tokenizer, pad_to_multiple_of=8)
 
     model = model.to(device)
     
     training_args = TrainingArguments(
         output_dir="./gemma-3-270m-finetuned",
-        learning_rate=2e-5,
-        per_device_train_batch_size=2,
-        per_device_eval_batch_size=2,
+        learning_rate=1e-3,
+        per_device_train_batch_size=8,
+        per_device_eval_batch_size=8,
+        eval_strategy="epoch",
         num_train_epochs=2,
         weight_decay=0.01,
-        eval_strategy="epoch",
         save_strategy="epoch",
+        metric_for_best_model="bleu",
         load_best_model_at_end=True,
-        bf16=True,
     )
  
     trainer = Trainer(
@@ -149,18 +114,18 @@ def main():
         eval_dataset=eval_dataset,
         tokenizer=tokenizer,
         data_collator=data_collator,
+        compute_metrics=compute_metrics,
     )
 
+    # 学習開始
     trainer.train()
 
-    trainer.evaluate()
-
-    trainer.save_model("./gemma-3-270m-finetuned")
+    # テストセットで評価
+    test_results = trainer.evaluate(tokenized_datasets["test"], metric_key_prefix="test")
+    print(test_results)
 
 
 if __name__ == '__main__':
-    with torch.cuda.profiler.profile(), torch.autograd.profiler.emit_nvtx():
-        main()
-
+    main()
 
 

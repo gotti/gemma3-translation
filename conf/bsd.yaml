@@ -1,0 +1,5 @@
+checkpoint_or_hub: "./b-amni"
+train_dataset: "bsd"
+batch_size: 1024
+epochs: 32
+learning_rate: 2e-6

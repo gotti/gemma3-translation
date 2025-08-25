@@ -1,0 +1,5 @@
+checkpoint_or_hub: "./b-amni_bsd_alt"
+train_dataset: "nntsuzu/TEDtalk-en-ja"
+batch_size: 384
+learning_rate: 2e-6
+epochs: 128

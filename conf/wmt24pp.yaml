@@ -1,0 +1,5 @@
+checkpoint_or_hub: "./b-amni_bsd_alt"
+train_dataset: "wmt24pp"
+batch_size: 256
+epochs: 32
+learning_rate: 2e-6

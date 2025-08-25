@@ -1,0 +1,5 @@
+checkpoint_or_hub: "unsloth/gemma-3-270m-it"
+train_dataset: "amni"
+batch_size: 1536
+learning_rate: 2e-6
+epochs: 512

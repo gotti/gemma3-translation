@@ -1,0 +1,4 @@
+checkpoint_or_hub: "./amni_bsd_alt_wmt"
+train_dataset: "NilanE/ParallelFiction-Ja_En-100k"
+batch_size: 32
+epochs: 32

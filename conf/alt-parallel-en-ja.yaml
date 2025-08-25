@@ -1,0 +1,5 @@
+checkpoint_or_hub: "./b-amni_bsd"
+train_dataset: "hpprc/alt-parallel-en-ja"
+batch_size: 384
+epochs: 32
+learning_rate: 2e-6
